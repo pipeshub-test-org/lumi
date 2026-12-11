@@ -12,7 +12,10 @@ from qdrant_client import QdrantClient, models
 
 from lumi.config import Settings
 
-VECTOR_SIZE = 768  # bge-base-en-v1.5
+
+
+class DimensionMismatch(RuntimeError):
+    pass
 
 
 def _match(key: str, values: list[str]) -> models.Filter:
@@ -20,26 +23,34 @@ def _match(key: str, values: list[str]) -> models.Filter:
 
 
 class Store:
-    def __init__(self, qdrant: QdrantClient, alias: str) -> None:
+    def __init__(self, qdrant: QdrantClient, alias: str, dim: int) -> None:
         self.qdrant = qdrant
         self.alias = alias
+        self.dim = dim  # the embedding model's vector size (SRE-961)
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> Store:
+    def from_settings(cls, settings: Settings, dim: int) -> Store:
         return cls(QdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key or None, timeout=2),
-                   settings.collection_alias)
+                   settings.collection_alias, dim)
 
     def live(self) -> str | None:
         """The collection the alias points at, or None."""
         return next((a.collection_name for a in self.qdrant.get_aliases().aliases if a.alias_name == self.alias), None)
 
     def ensure(self) -> str:
-        """The collection the alias points at. On an empty Qdrant, creates `<alias>_v1` and the alias."""
+        """The collection the alias points at, checked against the model's vector size. On an empty Qdrant, creates
+        `<alias>_v1` and the alias."""
         live = self.live()
         if live is None:
             live = self.next_version()
             self.create(live)
             self.point_alias(live)
+            return live
+        size = self.qdrant.get_collection(live).config.params.vectors.size
+        if size != self.dim:
+            raise DimensionMismatch(
+                f"{self.alias} -> {live} holds {size}-d vectors but EMBEDDING_MODEL gives {self.dim}-d vectors. Do not "
+                f"drop {live}: run `python -m lumi.migrate` to build a {self.dim}-d collection and move the alias.")
         return live
 
     def next_version(self) -> str:
@@ -48,7 +59,7 @@ class Store:
         return f"{self.alias}_v{max(versions, default=0) + 1}"
 
     def create(self, name: str) -> None:
-        self.qdrant.create_collection(name, vectors_config=models.VectorParams(size=VECTOR_SIZE,
+        self.qdrant.create_collection(name, vectors_config=models.VectorParams(size=self.dim,
                                                                                distance=models.Distance.COSINE))
         for field in ("source", "doc_id"):
             self.qdrant.create_payload_index(name, field, models.PayloadSchemaType.KEYWORD)

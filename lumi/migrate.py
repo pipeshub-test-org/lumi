@@ -21,6 +21,8 @@ log = logging.getLogger("lumi.migrate")
 
 
 def migrate(settings: Settings, store: Store, embedder: Embedder) -> str:
+    if store.dim != embedder.dimension:
+        raise SystemExit(f"the store is for {store.dim}-d vectors but {embedder.model} gives {embedder.dimension}-d")
     old, new = store.live(), store.next_version()
     store.create(new)
     log.info("%s: building %s (%s); the alias stays on %s until it is complete", store.alias, new, embedder.model, old)
@@ -36,7 +38,8 @@ def migrate(settings: Settings, store: Store, embedder: Embedder) -> str:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = Settings.from_env()
-    migrate(settings, Store.from_settings(settings), get_embedder(settings))
+    embedder = get_embedder(settings)
+    migrate(settings, Store.from_settings(settings, embedder.dimension), embedder)
 
 
 if __name__ == "__main__":

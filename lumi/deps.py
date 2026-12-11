@@ -16,7 +16,7 @@ def settings() -> Settings:
 
 @cache
 def store() -> Store:
-    return Store.from_settings(settings())
+    return Store.from_settings(settings(), embedder().dimension)
 
 
 @cache
