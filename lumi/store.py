@@ -6,6 +6,7 @@ Lumi reads and writes through an alias (COLLECTION_ALIAS, `lumi_chunks`) that po
 
 from __future__ import annotations
 
+import json
 import re
 
 from qdrant_client import QdrantClient, models
@@ -17,6 +18,20 @@ VECTOR_SIZE = 768  # bge-base-en-v1.5
 
 def _match(key: str, values: list[str]) -> models.Filter:
     return models.Filter(must=[models.FieldCondition(key=key, match=models.MatchAny(any=values))])
+
+
+def batches(points: list[models.PointStruct], max_points: int, max_bytes: int) -> list[list[models.PointStruct]]:
+    """Consecutive batches of at most max_points points and about max_bytes of JSON each (Qdrant's request limit)."""
+    out: list[list[models.PointStruct]] = []
+    size = 0
+    for p in points:
+        n = len(json.dumps(p.model_dump(mode="json"))) + 1
+        if not out or len(out[-1]) >= max_points or size + n > max_bytes:
+            out.append([])
+            size = 0
+        out[-1].append(p)
+        size += n
+    return out
 
 
 class Store:
@@ -81,9 +96,10 @@ class Store:
             self.qdrant.delete(collection or self.alias,
                                points_selector=models.FilterSelector(filter=_match("doc_id", doc_ids)), wait=True)
 
-    def upsert(self, points: list[models.PointStruct], batch_size: int, collection: str | None = None) -> None:
-        for i in range(0, len(points), batch_size):
-            self.qdrant.upsert(collection or self.alias, points=points[i : i + batch_size], wait=True)
+    def upsert(self, points: list[models.PointStruct], batch_size: int, max_bytes: int,
+               collection: str | None = None) -> None:
+        for batch in batches(points, batch_size, max_bytes):
+            self.qdrant.upsert(collection or self.alias, points=batch, wait=True)
 
     def search(self, vector: list[float], top_k: int, min_score: float) -> list[models.ScoredPoint]:
         return self.qdrant.query_points(self.alias, query=vector, limit=top_k, score_threshold=min_score,

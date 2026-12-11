@@ -33,7 +33,7 @@ def ingest_source(source: str, settings: Settings, store: Store, embedder: Embed
     points = [models.PointStruct(id=c.id, vector=v, payload=c.payload()) for c, v in zip(chunks, vectors)]
     # A changed document may now have fewer chunks: drop its old ones first.
     store.delete_docs([d.doc_id for d in changed if d.doc_id in indexed] + gone, collection)
-    store.upsert(points, settings.upsert_batch_size, collection)
+    store.upsert(points, settings.upsert_batch_size, settings.upsert_max_bytes, collection)
     log.info("%s: %d of %d docs changed, %d removed, %d chunks upserted", source, len(changed), len(docs),
              len(gone), len(points))
     return len(points)
